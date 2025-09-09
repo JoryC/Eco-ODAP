@@ -1050,7 +1050,7 @@ if (!is.null(fastp_data)) {
       dplyr::mutate(pct_quantified_of_total = (quantified_reads / Total) * 100)
   } else if (align_quant_method %in% c("salmon", "kallisto")) {
     combined_stats <- combined_stats %>%
-      dplyr::left_join(data %>% select(Sample, N_All.Reads), by = "Sample") %>%
+      dplyr::left_join(data %>% dplyr::select(Sample, N_All.Reads), by = "Sample") %>%
       dplyr::mutate(pct_quantified_of_total = (quantified_reads / N_All.Reads) * 100)
   }
 }
@@ -2279,20 +2279,28 @@ With a threshold cutoff of `r align_threshold*100`% difference between read1 and
 # DEFAULT: Reject > 0.25
 
 QAQC <- QAQC %>%
-  dplyr::left_join(results_df %>% dplyr::select(Sample, diff_r1_r2_after), by = "Sample") %>%
+  dplyr::left_join(results_df %>% dplyr::select(Sample, q30_after, diff_r1_r2_after), by = "Sample") %>%
   dplyr::rename(diff_r1_r2_q30 = diff_r1_r2_after)
-failed_diff_q30 <-
-  QAQC[QAQC$diff_r1_r2_q30 > forward_reverse_q30_diff_cutoff * 100, ]
 
-# Check and print flagged samples
-if (nrow(failed_diff_q30) > 0) {
-  print("Samples Flagged:")
-  flagged_samples <- d %>%
-    dplyr::filter(original_names %in% failed_diff_q30$Sample) %>%
-    dplyr::pull(original_names)
-  print(flagged_samples)
+# If diff_r1_r2_q30 is all NA (e.g. single-end), don't flag or print anything
+if (!is_paired) {
+  message("No diff_r1_r2_q30 values present (single-end data or missing values); skipping Q30 difference checks.")
+  failed_diff_q30 <- QAQC[0, ]  # an empty row frame, so downstream stays happy
 } else {
-  print("No samples failed the Q30 difference threshold.")
+  # Only consider non-NA values
+  failed_diff_q30 <- QAQC %>%
+    dplyr::filter(!is.na(diff_r1_r2_q30) & diff_r1_r2_q30 > forward_reverse_q30_diff_cutoff * 100)
+  
+  # Check and print flagged samples
+  if (nrow(failed_diff_q30) > 0) {
+    message("Samples Flagged:")
+    flagged_samples <- d %>%
+      dplyr::filter(original_names %in% failed_diff_q30$Sample) %>%
+      dplyr::pull(original_names)
+    print(flagged_samples)
+  } else {
+    message("No samples failed the Q30 difference threshold.")
+  }
 }
 ```
 
@@ -2979,68 +2987,75 @@ failed_dendro_clustering <- QAQC[QAQC$dendrogram == "FAIL", ]
 # Removing Outliers
 ################################################################################
 
+# More robust cut function that handles all NA inputs or missing column
+robust_cut <- function(x, breaks, labels, right = FALSE, default = NA_character_) {
+  if (is.null(x) || all(is.na(x))) {
+    rep(default, length(QAQC$Sample)) # Use sample count in case x is NULL
+  } else {
+    as.character(cut(x, breaks, labels = labels, right = right))
+  }
+}
+
 # Initialize pass/fail for each metric in QAQC
 QAQC_pass_fail <- QAQC
 
-# Apply pass/fail criteria for each metric
 QAQC_pass_fail <- QAQC_pass_fail %>%
   dplyr::mutate(
-    NMR = cut(NMR, c(-Inf, nmr_threshold, Inf), labels = c("FAIL", "PASS"), right = FALSE),
-    Ncov5 = cut(Ncov5, 
-                 breaks = c(-Inf, percent_active_probes$stats[1, 1] - 0.001, percent_active_probes$stats[5, 1], Inf), 
-                 labels = c("FAIL", "PASS", "FAIL"), 
-                 right = TRUE),
-    Nsig80 = cut(Nsig80, 
-                 breaks = c(-Inf, probes_capturing_top_80$stats[1, 1] - 1, probes_capturing_top_80$stats[5, 1], Inf), 
-                 labels = c("FAIL", "PASS", "FAIL"), 
-                 right = TRUE),
-    Gini = cut(Gini, c(-Inf, gini_cutoff, Inf), labels = c("PASS", "FAIL"), right = FALSE),
-    pct_mapped = cut(pct_mapped, c(-Inf, align_threshold * 100, Inf), labels = c("FAIL", "PASS"), right = FALSE),
-    q30 = cut(q30, c(-Inf, q30_cutoff * 100, Inf), labels = c("FAIL", "PASS"), right = FALSE),
-    diff_r1_r2_q30 = cut(diff_r1_r2_q30, c(-Inf, forward_reverse_q30_diff_cutoff * 100, Inf), labels = c("PASS", "FAIL"), right = FALSE),
-    PC1_var = cut(PC1_var, c(-Inf, PCA_cutoff * 100, Inf), labels = c("PASS", "FAIL"), right = FALSE),
-    PC2_var = cut(PC2_var, c(-Inf, PCA_cutoff * 100, Inf), labels = c("PASS", "FAIL"), right = FALSE)
+    NMR = robust_cut(NMR, c(-Inf, nmr_threshold, Inf), labels = c("FAIL", "PASS")),
+    Ncov5 = robust_cut(Ncov5, 
+       breaks = c(-Inf, percent_active_probes$stats[1, 1] - 0.001, percent_active_probes$stats[5, 1], Inf), 
+       labels = c("FAIL", "PASS", "FAIL"), 
+       right = TRUE),
+    Nsig80 = robust_cut(Nsig80, 
+       breaks = c(-Inf, probes_capturing_top_80$stats[1, 1] - 1, probes_capturing_top_80$stats[5, 1], Inf), 
+       labels = c("FAIL", "PASS", "FAIL"), 
+       right = TRUE),
+    Gini = robust_cut(Gini, c(-Inf, gini_cutoff, Inf), labels = c("PASS", "FAIL")),
+    pct_mapped = robust_cut(pct_mapped, c(-Inf, align_threshold * 100, Inf), labels = c("FAIL", "PASS")),
+    q30 = robust_cut(q30, c(-Inf, q30_cutoff * 100, Inf), labels = c("FAIL", "PASS")),
+    PC1_var = robust_cut(PC1_var, c(-Inf, PCA_cutoff * 100, Inf), labels = c("PASS", "FAIL")),
+    PC2_var = robust_cut(PC2_var, c(-Inf, PCA_cutoff * 100, Inf), labels = c("PASS", "FAIL")),
+    # Diff q30 pass/fail for paired only, else NA/absent
+    diff_r1_r2_q30 = if ("diff_r1_r2_q30" %in% names(QAQC_pass_fail) && is_paired && !all(is.na(diff_r1_r2_q30))) {
+      robust_cut(diff_r1_r2_q30, c(-Inf, forward_reverse_q30_diff_cutoff * 100, Inf), labels = c("PASS", "FAIL"))
+    } else {
+      rep(NA_character_, n())
+    }
   )
 
-# Filter rows where any metric has a "FAIL" value
+# ---- Only keep columns with at least one non-NA in QAQC_failed selection ----
+
+# List of pass/fail QC columns
+qc_columns <- c(
+  "NMR", "Ncov5", "Nsig80", "Gini",
+  "dendrogram", "pct_mapped", "q30", "diff_r1_r2_q30",
+  "PC1_var", "PC2_var"
+)
+# Retain only those columns present and with not all NAs
+qc_columns_present <- qc_columns[qc_columns %in% names(QAQC_pass_fail)]
+qc_columns_to_check <- qc_columns_present[vapply(QAQC_pass_fail[qc_columns_present], function(x) !all(is.na(x)), logical(1))]
+
 QAQC_failed <- QAQC_pass_fail %>%
   dplyr::rowwise() %>%
-  dplyr::filter(any(c_across(everything()) == "FAIL"))
+  dplyr::filter(any(c_across(all_of(qc_columns_to_check)) == "FAIL"))
 
-# Convert "FAIL"/"PASS" to 1/0 for easier processing
-QAQC_failed_logical <- QAQC_failed %>%
-  dplyr::mutate(
-    Gini = if_else(Gini == "FAIL", 1, 0),
-    Nsig80 = if_else(Nsig80 == "FAIL", 1, 0),
-    Ncov5 = if_else(Ncov5 == "FAIL", 1, 0),
-    dendrogram = if_else(dendrogram == "FAIL", 1, 0),
-    NMR = if_else(NMR == "FAIL", 1, 0),
-    pct_mapped = if_else(pct_mapped == "FAIL", 1, 0),
-    q30 = if_else(q30 == "FAIL", 1, 0),
-    diff_r1_r2_q30 = if_else(diff_r1_r2_q30 == "FAIL", 1, 0),
-    PC1_var = if_else(PC1_var == "FAIL", 1, 0),
-    PC2_var = if_else(PC2_var == "FAIL", 1, 0)
-  )
+# ---- Logical conversion with safe handling ----
+
+QAQC_failed_logical <- QAQC_failed
+
+for (col in qc_columns_to_check) {
+  QAQC_failed_logical[[col]] <- ifelse(QAQC_failed_logical[[col]] == "FAIL", 1, 0)
+}
 
 # Join with metadata to include treatment and dose information
 QAQC_failed_logical <- QAQC_failed_logical %>%
   dplyr::left_join(d %>% dplyr::select(original_names, !!sym(treatment_var), !!sym(dose)),
-                   by = c("Sample" = "original_names"))
+            by = c("Sample" = "original_names"))
 
 # Ensure numeric conversion for all fail indicators
-QAQC_failed_logical <- QAQC_failed_logical %>%
-  dplyr::mutate(
-    NMR = as.numeric(NMR),
-    Ncov5 = as.numeric(Ncov5),
-    Nsig80 = as.numeric(Nsig80),
-    Gini = as.numeric(Gini),
-    dendrogram = as.numeric(dendrogram),
-    pct_mapped = as.numeric(pct_mapped),
-    q30 = as.numeric(q30),
-    diff_r1_r2_q30 = as.numeric(diff_r1_r2_q30),
-    PC1_var = as.numeric(PC1_var),
-    PC2_var = as.numeric(PC2_var)
-  )
+for (col in qc_columns_to_check) {
+  QAQC_failed_logical[[col]] <- as.numeric(QAQC_failed_logical[[col]])
+}
 
 print("QC table composed successfully.")
 ```
@@ -4140,6 +4155,7 @@ ggdoseq30 <-
   scale_fill_discrete(name = as.character(dose))  # Legend title
 
 # Difference in Q30 Between R1 and R2 Plot
+if (is_paired) {
 ggdoseq30diff <-
   ggplot(dplyr::group_by(QAQC_annotated,!!ensym(dose)),
          aes(x = !!ensym(treatment_var), y = diff_r1_r2_q30_data)) +
@@ -4184,6 +4200,7 @@ ggdoseq30diff <-
   theme_minimal() +  # Minimal theme
   ggtitle("Difference in Q30 Between R1 and R2") +
   scale_fill_discrete(name = as.character(dose))  # Legend title
+}
 
 # Percentage of Mapped Reads Plot
 ggdosepctmapped <-
@@ -4277,8 +4294,8 @@ ggsave(ggdosencov5,
 ggsave(ggdosensig80,
        file = paste0(paths$output, "/Dose_Effects_NSig80_plot.pdf"))
 ggsave(ggdoseq30, file = paste0(paths$output, "/Dose_Effects_Q30_plot.pdf"))
-ggsave(ggdoseq30diff,
-       file = paste0(paths$output, "/Dose_Effects_DiffQ30_plot.pdf"))
+if (is_paired) {ggsave(ggdoseq30diff,
+       file = paste0(paths$output, "/Dose_Effects_DiffQ30_plot.pdf"))}
 ggsave(ggdosepctmapped,
        file = paste0(paths$output, "/Dose_Effects_Pct_Mapped_plot.pdf"))
 ggsave(ggdosepc1var,
@@ -4293,7 +4310,7 @@ print(ggdoseq30)
 
 ### Difference in Q30 scores between paired reads
 
-```{r plot_chemical_differences_Q30_diff, fig.width = 11, fig.height = 10, out.height='100%', out.width='100%', eval=any(grepl("dose", colnames(QAQC_annotated), ignore.case = T))}
+```{r plot_chemical_differences_Q30_diff, fig.width = 11, fig.height = 10, out.height='100%', out.width='100%', eval=any(grepl("dose", colnames(QAQC_annotated), ignore.case = T)), eval=is_paired}
 print(ggdoseq30diff)
 ```
 
@@ -4357,6 +4374,7 @@ ggq30 <-
   theme_minimal() +  # Minimal theme
   ggtitle("Q30 Data by Treatment")
 
+if (is_paired) {
 ggq30diff <-
   ggplot(
     dplyr::filter(QAQC_annotated, is.na(Any) |
@@ -4382,6 +4400,7 @@ ggq30diff <-
   xlab(as.character(treatment_var)) +  # X-axis label
   theme_minimal() +  # Minimal theme
   ggtitle("Difference in Q30 Between R1 and R2 by Treatment")
+}
 
 ggpctmapped <-
   ggplot(
@@ -4502,7 +4521,7 @@ ggsave(ggnmr, file = paste0(paths$output, "/Mapped_reads_plot.pdf"))
 ggsave(ggncov5, file = paste0(paths$output, "/NCov5_plot.pdf"))
 ggsave(ggnsig80, file = paste0(paths$output, "/NSig80_plot.pdf"))
 ggsave(ggq30, file = paste0(paths$output, "/Q30_plot.pdf"))
-ggsave(ggq30diff, file = paste0(paths$output, "/Q30_diff_plot.pdf"))
+if (is_paired) {ggsave(ggq30diff, file = paste0(paths$output, "/Q30_diff_plot.pdf"))}
 ggsave(ggpctmapped, file = paste0(paths$output, "/Pct_mapped_plot.pdf"))
 ggsave(ggpc1var, file = paste0(paths$output, "/PC1_variance_plot.pdf"))
 ```
@@ -4515,7 +4534,7 @@ print(ggq30)
 
 ### Difference in Q30 scores between paired reads
 
-```{r plot_filtered_Q30_diff, fig.width = 11, fig.height = 10, out.height='100%', out.width='100%', eval=any(grepl("dose", colnames(QAQC_annotated), ignore.case = T))}
+```{r plot_filtered_Q30_diff, fig.width = 11, fig.height = 10, out.height='100%', out.width='100%', eval=any(grepl("dose", colnames(QAQC_annotated), ignore.case = T)), eval=is_paired}
 print(ggq30diff)
 ```
 

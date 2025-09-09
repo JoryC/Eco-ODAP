@@ -14,7 +14,7 @@ module load nextflow/24.04.4
 module load apptainer/1
 
 # Get the current working directory (note, this script must be executed from the appropriate root project directory, i.e., the root cloned directory if using cloned git repo)
-CURRENT_DIR=$(pwd)
+export CURRENT_DIR=$(pwd)
 # Define the Study id
 STUDY_ID="Study_id_N_Compound_n_day_exposure"
 export STUDY_ID_DIR=${STUDY_ID}

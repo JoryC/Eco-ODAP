@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # write your nextflow run command here
-nextflow run nf-core-rnaseq_3.18.0/3_18_0/ \
+nextflow run ~/scratch/nf-core-rnaseq_3.18.0/3_18_0/ \
     -profile singularity,narval \
     -params-file "${CURRENT_DIR}/${STUDY_ID_DIR}/scripts/${PARAMS_JSON}" \
     --outdir "${CURRENT_DIR}/${STUDY_ID_DIR}/output" \

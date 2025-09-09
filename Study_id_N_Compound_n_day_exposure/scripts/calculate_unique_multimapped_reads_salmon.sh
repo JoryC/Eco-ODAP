@@ -3,7 +3,7 @@
 # Create a temporary file to store results
 temp_file=$(mktemp)
 
-echo -e "Sample\t%Unique\t%Multi-mapped\t%Mapped\t%True-Unique\t%True-Multi" > "$temp_file"
+echo -e "Sample\tPct_Unique_of_Total\tPct_Multi_of_Total\tN_Total.Mapped\tN_Unique.Reads\tN_Multi.Reads\tPct_Mapped_of_Total\tN_All.Reads" > "$temp_file"
 
 # Process each ERR directory
 for dir in ERR*; do
@@ -11,29 +11,34 @@ for dir in ERR*; do
     # Extract counts
     unique_sum=$(awk 'NR>1 {sum+=$1} END {print sum}' "$dir/aux_info/ambig_info.tsv")
     ambig_sum=$(awk 'NR>1 {sum+=$2} END {print sum}' "$dir/aux_info/ambig_info.tsv")
-    total=$((unique_sum + ambig_sum))
+    total_mapped=$(( unique_sum + ambig_sum ))
+    
+    # Get num_mapped from meta_info.json
+    total_mapped_reads=$(jq -r '.num_mapped // 0' "$dir/aux_info/meta_info.json")
+    total_mapped_reads=$(echo "$total_mapped_reads" | grep -Eo '^[0-9]+(\.[0-9]+)?$' || echo "0.00")
     
     # Get percent_mapped from meta_info.json
-    percent_mapped=$(grep -o '"percent_mapped":[^,]*' "$dir/aux_info/meta_info.json" | cut -d':' -f2)
-    # Remove any quotes or whitespace
-    percent_mapped=$(echo "$percent_mapped" | tr -d ' "')
+    percent_mapped=$(jq -r '.percent_mapped // 0' "$dir/aux_info/meta_info.json")
+    percent_mapped=$(echo "$percent_mapped" | grep -Eo '^[0-9]+(\.[0-9]+)?$' || echo "0.00")
+
+    # Get num_processed from meta_info.json
+    total_reads=$(jq -r '.num_processed // 0' "$dir/aux_info/meta_info.json")
+    total_reads=$(echo "$total_reads" | grep -Eo '^[0-9]+(\.[0-9]+)?$' || echo "0.00")
     
-    # Calculate percentages
-    if [ $total -gt 0 ]; then
-      unique_pct=$(echo "scale=2; 100*$unique_sum/$total" | bc)
-      ambig_pct=$(echo "scale=2; 100*$ambig_sum/$total" | bc)
-      
-      # Calculate true percentages (relative to all reads, not just mapped ones)
-      true_unique_pct=$(echo "scale=2; $unique_pct*$percent_mapped/100" | bc)
-      true_ambig_pct=$(echo "scale=2; $ambig_pct*$percent_mapped/100" | bc)
+    # Calculate percentages (of mapped reads)
+    if [ "$total_mapped" -gt 0 ]; then
+      unique_pct=$(echo "scale=2; 100*$unique_sum/$total_mapped" | bc)
+      ambig_pct=$(echo "scale=2; 100*$ambig_sum/$total_mapped" | bc)
     else
       unique_pct="0.00"
       ambig_pct="0.00"
-      true_unique_pct="0.00"
-      true_ambig_pct="0.00"
     fi
+
+    # Calculate counts; use scale=0 to round to integer
+    total_uniquely_mapped=$(echo "$total_mapped_reads * $unique_pct / 100" | bc | awk '{printf "%d", $1}')
+    total_multi_mapped=$(echo "$total_mapped_reads * $ambig_pct / 100" | bc | awk '{printf "%d", $1}')
     
-    echo -e "$dir\t$unique_pct\t$ambig_pct\t$percent_mapped\t$true_unique_pct\t$true_ambig_pct" >> "$temp_file"
+    echo -e "$dir\t$unique_pct\t$ambig_pct\t$total_mapped_reads\t$total_uniquely_mapped\t$total_multi_mapped\t$percent_mapped\t$total_reads" >> "$temp_file"
   else
     echo "Warning: Missing required files for $dir" >&2
   fi
@@ -45,38 +50,20 @@ column -t "$temp_file"
 # Calculate summary statistics
 echo -e "\nSummary Statistics:"
 tail -n +2 "$temp_file" | awk '
-  BEGIN {
-    min_unique=101; max_unique=0; 
-    min_ambig=101; max_ambig=0;
-    min_true_unique=101; max_true_unique=0;
-    min_true_ambig=101; max_true_ambig=0;
-    min_mapped=101; max_mapped=0;
-    count=0
-  } 
+  BEGIN {min_unique=101; max_unique=0; min_multi=101; max_multi=0; count=0} 
   {
     count++;
     if ($2 < min_unique) min_unique=$2;
     if ($2 > max_unique) max_unique=$2;
-    if ($3 < min_ambig) min_ambig=$3;
-    if ($3 > max_ambig) max_ambig=$3;
-    if ($4 < min_mapped) min_mapped=$4;
-    if ($4 > max_mapped) max_mapped=$4;
-    if ($5 < min_true_unique) min_true_unique=$5;
-    if ($5 > max_true_unique) max_true_unique=$5;
-    if ($6 < min_true_ambig) min_true_ambig=$6;
-    if ($6 > max_true_ambig) max_true_ambig=$6;
+    if ($3 < min_multi) min_multi=$3;
+    if ($3 > max_multi) max_multi=$3;
   } 
   END {
     if (count == 0) {
-      print "No data found. Check if paths to required files are correct.";
+      print "No data found. Check if paths to run_info.json are correct.";
     } else {
-      printf "Original calculations (relative to mapped reads only):\n";
-      printf "  Uniquely mapped reads: min=%.2f%%, max=%.2f%%\n", min_unique, max_unique;
-      printf "  Multi-mapped reads:    min=%.2f%%, max=%.2f%%\n", min_ambig, max_ambig;
-      printf "Total mapped reads:      min=%.2f%%, max=%.2f%%\n", min_mapped, max_mapped;
-      printf "True calculations (relative to all reads):\n";
-      printf "  Uniquely mapped reads: min=%.2f%%, max=%.2f%%\n", min_true_unique, max_true_unique;
-      printf "  Multi-mapped reads:    min=%.2f%%, max=%.2f%%\n", min_true_ambig, max_true_ambig;
+      printf "Uniquely mapped reads: min=%.2f%%, max=%.2f%%\n", min_unique, max_unique;
+      printf "Multi-mapped reads:    min=%.2f%%, max=%.2f%%\n", min_multi, max_multi;
     }
   }'
 

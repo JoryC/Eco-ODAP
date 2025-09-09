@@ -9,7 +9,7 @@
 module load apptainer/1.2.4
 
 # Get the current working directory (note, this script must be executed from the appropriate root project directory, i.e., the root cloned directory if using cloned git repo)
-CURRENT_DIR=$(pwd)
+export CURRENT_DIR=$(pwd)
 
 # Define the target script to run
 TARGET_SCRIPT="R-ODAF_2_render_studywide_QC_report.R"
@@ -59,7 +59,8 @@ if [[ "${ALIGN_QUANT_METHOD}" == "kallisto" ]]; then
         exit 1
     fi
     # Calculate the unique and multi-mapped reads
-    bash "${CURRENT_DIR}/${STUDY_ID_DIR}/scripts/calculate_unique_multimapped_reads_kallisto.sh" > "${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
+    bash "${CURRENT_DIR}/${STUDY_ID_DIR}/scripts/calculate_unique_multimapped_reads_kallisto.sh" > "${CURRENT_DIR}/${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
+    head "${CURRENT_DIR}/${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
     cd "${CURRENT_DIR}"
 elif [[ "${ALIGN_QUANT_METHOD}" == "salmon" ]]; then
     cd "${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/"
@@ -74,7 +75,8 @@ elif [[ "${ALIGN_QUANT_METHOD}" == "salmon" ]]; then
         exit 1
     fi
     # Calculate the unique and multi-mapped reads
-    bash "${CURRENT_DIR}/${STUDY_ID_DIR}/scripts/calculate_unique_multimapped_reads_salmon.sh" > "${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
+    bash "${CURRENT_DIR}/${STUDY_ID_DIR}/scripts/calculate_unique_multimapped_reads_salmon.sh" > "${CURRENT_DIR}/${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
+    head "${CURRENT_DIR}/${STUDY_ID_DIR}/output/${ALIGN_QUANT_METHOD}/unique_multimapped_reads.txt"
     cd "${CURRENT_DIR}"
 else
     echo "Mapping statistics located in multiqc directory."
